@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 import time
 import urllib.error
 import urllib.parse
@@ -183,7 +184,8 @@ class HttpClient:
                     return min(parsed, 60.0)
             except ValueError:
                 pass
-        return min(self._base_backoff * (2 ** attempt), 30.0)
+        base_delay = min(self._base_backoff * (2 ** attempt), 30.0)
+        return base_delay * random.uniform(0.75, 1.25)
 
     @staticmethod
     def _extract_error_message(body_text: str, status: int) -> str:

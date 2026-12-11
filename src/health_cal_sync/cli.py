@@ -249,6 +249,18 @@ def _cmd_auth(cfg: AppConfig, args: argparse.Namespace) -> int:
         print(f"Refresh token present: {bool(token.refresh_token)}")
         if token.scope:
             print(f"Granted scopes: {token.scope}")
+        if cfg.source.provider == "google_health_api":
+            try:
+                gha = GoogleHealthApiSource(
+                    token_provider=oauth,
+                    config=cfg.source.google_health_api,
+                    default_timezone=cfg.timezone,
+                )
+                ident = gha.get_identity()
+                health_uid = ident.get("healthUserId") or ident.get("name") or "linked"
+                print(f"Google Health profile verified: {health_uid}")
+            except Exception as exc:
+                print(f"Warning: could not verify Google Health profile yet ({exc})", file=sys.stderr)
         return 0
 
     if args.auth_command == "status":
@@ -418,7 +430,19 @@ def _cmd_doctor(cfg: AppConfig, args: argparse.Namespace) -> int:
                 }
             )
 
-    if cfg.source.provider == "health_connect_db":
+    if cfg.source.provider == "google_health_api" and oauth.load_token() is not None:
+        try:
+            gha = GoogleHealthApiSource(
+                token_provider=oauth,
+                config=cfg.source.google_health_api,
+                default_timezone=cfg.timezone,
+            )
+            ident = gha.get_identity()
+            health_uid = ident.get("healthUserId") or ident.get("name") or "linked"
+            checks.append({"check": "google_health_identity", "ok": True, "detail": f"Linked ({health_uid})"})
+        except Exception as exc:
+            checks.append({"check": "google_health_identity", "ok": False, "detail": str(exc)})
+    elif cfg.source.provider == "health_connect_db":
         exists = Path(cfg.source.health_connect_db.path).exists()
         checks.append(
             {

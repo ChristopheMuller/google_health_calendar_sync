@@ -10,6 +10,7 @@ from health_cal_sync.http_client import ApiError, HttpClient
 from health_cal_sync.models import ActivityRecord, SleepRecord, SleepStage
 from health_cal_sync.sources.base import (
     apply_utc_offset,
+    format_civil_datetime,
     format_rfc3339_utc,
     parse_proto_duration_seconds,
     parse_rfc3339,
@@ -33,10 +34,35 @@ class GoogleHealthApiSource:
         self._default_tz = default_timezone
         self._http = http_client or HttpClient()
 
+    def get_identity(self) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self._tokens.get_access_token()}"}
+        try:
+            payload = self._http.request_json(
+                "GET",
+                f"{self._cfg.base_url}/users/me/identity",
+                headers=headers,
+            )
+            return dict(payload) if isinstance(payload, dict) else {}
+        except ApiError as exc:
+            if "ACCOUNT_NOT_LINKED" in exc.body_text or "ACCOUNT_NOT_LINKED" in str(exc):
+                raise ApiError(
+                    status_code=exc.status_code,
+                    message=(
+                        "Google Account is not linked to a Google Health profile (ACCOUNT_NOT_LINKED). "
+                        "Open the Google Health mobile app, sign in with your Google Account to create "
+                        "or migrate your Fitbit profile, then retry."
+                    ),
+                    url=exc.url,
+                    body_text=exc.body_text,
+                ) from exc
+            raise
+
     def fetch_activities(self, since: datetime, until: datetime) -> list[ActivityRecord]:
+        since_civil = format_civil_datetime(since, self._default_tz)
+        until_civil = format_civil_datetime(until, self._default_tz)
         filter_expr = (
-            f'exercise.interval.start_time >= "{format_rfc3339_utc(since)}" '
-            f'AND exercise.interval.start_time < "{format_rfc3339_utc(until)}"'
+            f'exercise.interval.civil_start_time >= "{since_civil}" '
+            f'AND exercise.interval.civil_start_time < "{until_civil}"'
         )
         raw_points = self._fetch_data_points("exercise", filter_expr)
         records: list[ActivityRecord] = []
@@ -93,7 +119,9 @@ class GoogleHealthApiSource:
                 "pageSize": page_size,
             }
             if include_source_family and self._cfg.data_source_family:
-                params["dataSourceFamily"] = self._cfg.data_source_family
+                params["dataSourceFamily"] = _normalize_data_source_family(
+                    self._cfg.data_source_family
+                )
             if page_token:
                 params["pageToken"] = page_token
 
@@ -214,7 +242,13 @@ class GoogleHealthApiSource:
         metadata = sleep.get("metadata") or {}
         summary = sleep.get("summary") or {}
         raw_main = metadata.get("mainSleep")
-        is_main = bool(raw_main) if raw_main is not None else None
+        raw_nap = metadata.get("nap")
+        if raw_nap is True:
+            is_main: Optional[bool] = False
+        elif raw_main is not None:
+            is_main = bool(raw_main)
+        else:
+            is_main = None
 
         stage_minutes: dict[str, float] = {}
         stages_summary = summary.get("stagesSummary") or []
@@ -234,15 +268,17 @@ class GoogleHealthApiSource:
                 if not isinstance(entry, dict):
                     continue
                 stage_enum = normalize_sleep_stage(entry.get("type") or entry.get("stage"))
-                s_interval = entry.get("interval")
-                if isinstance(s_interval, dict) and s_interval.get("startTime") and s_interval.get("endTime"):
+                s_interval = entry.get("interval") if isinstance(entry.get("interval"), dict) else entry
+                s_start_raw = s_interval.get("startTime")
+                s_end_raw = s_interval.get("endTime")
+                if s_start_raw and s_end_raw:
                     s_start = apply_utc_offset(
-                        parse_rfc3339(s_interval["startTime"], default_tz=self._default_tz),
+                        parse_rfc3339(s_start_raw, default_tz=self._default_tz),
                         s_interval.get("startUtcOffset") or interval.get("startUtcOffset"),
                         fallback_tz=self._default_tz,
                     )
                     s_end = apply_utc_offset(
-                        parse_rfc3339(s_interval["endTime"], default_tz=self._default_tz),
+                        parse_rfc3339(s_end_raw, default_tz=self._default_tz),
                         s_interval.get("endUtcOffset") or interval.get("endUtcOffset"),
                         fallback_tz=self._default_tz,
                     )
@@ -277,6 +313,15 @@ class GoogleHealthApiSource:
             stages=stages,
             origin_app=str(origin_app) if origin_app else None,
         )
+
+
+def _normalize_data_source_family(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return cleaned
+    if cleaned.startswith("users/"):
+        return cleaned
+    return f"users/me/dataSourceFamilies/{cleaned}"
 
 
 def _stat_value(stats: dict[str, Any], key: str) -> Any:

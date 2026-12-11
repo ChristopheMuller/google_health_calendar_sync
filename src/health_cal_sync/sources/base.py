@@ -152,6 +152,11 @@ def format_rfc3339_utc(dt: datetime) -> str:
     return ensure_utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def format_civil_datetime(dt: datetime, tz_name: str = "UTC") -> str:
+    local_dt = ensure_utc(dt).astimezone(get_zoneinfo(tz_name))
+    return local_dt.strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def safe_float(value: Any) -> Optional[float]:
     if value is None or value == "":
         return None

@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 from health_cal_sync.auth import StaticTokenProvider
 from health_cal_sync.config import GoogleHealthApiConfig
-from health_cal_sync.http_client import HttpClient, HttpResponse
+from health_cal_sync.http_client import ApiError, HttpClient, HttpResponse
 from health_cal_sync.sources.google_health_api import GoogleHealthApiSource
 
 
@@ -28,8 +28,11 @@ class TestGoogleHealthApiSource(unittest.TestCase):
             qs = urllib.parse.parse_qs(parsed.query)
 
             if "/dataTypes/exercise/dataPoints:reconcile" in parsed.path:
-                self.assertIn("exercise.interval.start_time", qs["filter"][0])
+                self.assertIn("exercise.interval.civil_start_time", qs["filter"][0])
+                self.assertNotIn("exercise.interval.start_time", qs["filter"][0])
+                self.assertNotIn("Z", qs["filter"][0])
                 self.assertEqual(qs["pageSize"][0], "25")
+                self.assertEqual(qs["dataSourceFamily"][0], "users/me/dataSourceFamilies/all-sources")
                 if qs.get("pageToken") == ["tok_2"]:
                     payload: dict[str, Any] = {
                         "dataPoints": [
@@ -112,22 +115,35 @@ class TestGoogleHealthApiSource(unittest.TestCase):
                                 },
                                 "stages": [
                                     {
-                                        "interval": {
-                                            "startTime": "2026-12-09T23:00:00Z",
-                                            "endTime": "2026-12-10T01:00:00Z",
-                                        },
+                                        "startTime": "2026-12-09T23:00:00Z",
+                                        "startUtcOffset": "0s",
+                                        "endTime": "2026-12-10T01:00:00Z",
+                                        "endUtcOffset": "0s",
                                         "type": "LIGHT",
                                     },
                                     {
-                                        "interval": {
-                                            "startTime": "2026-12-10T01:00:00Z",
-                                            "endTime": "2026-12-10T02:35:00Z",
-                                        },
+                                        "startTime": "2026-12-10T01:00:00Z",
+                                        "startUtcOffset": "0s",
+                                        "endTime": "2026-12-10T02:35:00Z",
+                                        "endUtcOffset": "0s",
                                         "type": "DEEP",
                                     },
                                 ],
                             },
-                        }
+                        },
+                        {
+                            "dataPointName": "users/me/dataTypes/sleep/dataPoints/slp_nap",
+                            "sleep": {
+                                "interval": {
+                                    "startTime": "2026-12-10T14:00:00Z",
+                                    "startUtcOffset": "0s",
+                                    "endTime": "2026-12-10T14:50:00Z",
+                                    "endUtcOffset": "0s",
+                                },
+                                "type": "CLASSIC",
+                                "metadata": {"nap": True, "processed": True},
+                            },
+                        },
                     ]
                 }
                 return HttpResponse(200, {}, json.dumps(payload).encode("utf-8"))
@@ -154,12 +170,48 @@ class TestGoogleHealthApiSource(unittest.TestCase):
         self.assertAlmostEqual(acts[1].distance_meters or 0.0, 15200.0)
 
         sleeps = source.fetch_sleep(since, until)
-        self.assertEqual(len(sleeps), 1)
+        self.assertEqual(len(sleeps), 2)
         self.assertEqual(sleeps[0].minutes_asleep, 430.0)
         self.assertEqual(sleeps[0].stage_minutes["deep"], 95.0)
         self.assertEqual(len(sleeps[0].stages), 2)
+        self.assertEqual(sleeps[0].stages[1].stage.value, "deep")
         self.assertFalse(sleeps[0].is_nap)
+        self.assertTrue(sleeps[1].is_nap)
         self.assertEqual(len(calls), 3)
+
+    def test_identity_check_and_short_data_source_family_normalization(self) -> None:
+        seen_urls: list[str] = []
+
+        def transport(
+            method: str,
+            url: str,
+            headers: dict[str, str],
+            body: Optional[bytes],
+            timeout: float,
+        ) -> HttpResponse:
+            seen_urls.append(url)
+            if url.endswith("/users/me/identity"):
+                return HttpResponse(
+                    400,
+                    {},
+                    b'{"error": {"code": 400, "message": "Account not linked", "details": [{"reason": "ACCOUNT_NOT_LINKED"}]}}',
+                )
+            return HttpResponse(200, {}, b'{"dataPoints": []}')
+
+        source = GoogleHealthApiSource(
+            token_provider=StaticTokenProvider("tok"),
+            config=GoogleHealthApiConfig(data_source_family="google-wearables"),
+            http_client=HttpClient(transport=transport, max_retries=0),
+        )
+        with self.assertRaises(ApiError) as ctx:
+            source.get_identity()
+        self.assertIn("ACCOUNT_NOT_LINKED", str(ctx.exception))
+
+        source.fetch_activities(
+            datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 11, 0, 0, tzinfo=timezone.utc),
+        )
+        self.assertIn("dataSourceFamily=users%2Fme%2FdataSourceFamilies%2Fgoogle-wearables", seen_urls[-1])
 
     def test_reconcile_404_falls_back_to_list_endpoint(self) -> None:
         seen_paths: list[str] = []

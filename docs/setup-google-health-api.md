@@ -6,6 +6,17 @@ Use this pathway if your data syncs to Google's cloud via **Pixel Watch**, **Fit
 
 ---
 
+## 0. Prerequisite: Link Your Google Account to Google Health
+
+Before completing OAuth consent, your Google Account must be linked to a Google Health profile (otherwise `users/me/identity` and data endpoints return HTTP 400 `ACCOUNT_NOT_LINKED`):
+
+1. Install and open the **Google Health** mobile app (Play Store / App Store).
+2. Tap **Sign in with Google** with your personal `@gmail.com` account and complete profile creation or Fitbit account migration.
+
+See the official guide: [Set up Google Cloud and OAuth](https://developers.google.com/health/setup).
+
+---
+
 ## 1. Create a Dedicated Google Cloud Project
 
 Do **not** reuse a production GCP project that powers other apps; enabling the Google Health API inside an existing production project can pull that project into restricted-scope reviews.
@@ -24,7 +35,7 @@ Do **not** reuse a production GCP project that powers other apps; enabling the G
 2. Choose **Personal** user type if offered (restricts access strictly to your own account without testing expiry).
 3. If only **External** is available:
    - Fill in App name (`health-cal-sync`), Support email, and Developer contact email.
-   - Add scopes:
+   - Add scopes (see [Google Health API Scopes](https://developers.google.com/health/scopes)):
      - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
      - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
      - `https://www.googleapis.com/auth/calendar`
@@ -59,7 +70,7 @@ PYTHONPATH=src python3 -m health_cal_sync init-config \
 PYTHONPATH=src python3 -m health_cal_sync auth login --minimal-scopes
 ```
 
-A browser window opens on `http://127.0.0.1:<port>/callback` using PKCE (`S256`). Once approved, `secrets/token.json` is saved with `0600` permissions.
+A browser window opens on `http://127.0.0.1:<port>/callback` using PKCE (`S256`). Once approved, `secrets/token.json` is saved with `0600` permissions and `GET https://health.googleapis.com/v4/users/me/identity` is called to confirm your Google Health profile is linked.
 
 ---
 
@@ -71,7 +82,9 @@ PYTHONPATH=src python3 -m health_cal_sync sync --days 14 --dry-run
 PYTHONPATH=src python3 -m health_cal_sync sync --days 14
 ```
 
-### API Implementation Notes
-- Uses `GET /v4/users/me/dataTypes/exercise/dataPoints:reconcile` filtered by `exercise.interval.start_time` (`pageSize=25`).
-- Uses `GET /v4/users/me/dataTypes/sleep/dataPoints:reconcile` filtered strictly by `sleep.interval.end_time` (per Google Health API v4 rules, filtering sleep by `start_time` returns HTTP 400).
-- Defaults to `dataSourceFamily = users/me/dataSourceFamilies/all-sources` (merges wearables, phone, manual logs, and synced Health Connect records). You can narrow this to `users/me/dataSourceFamilies/google-wearables` or `users/me/dataSourceFamilies/google-sources` in `config.json`.
+### API Implementation Notes (Official v4 Spec)
+- **Exercises**: Uses `GET /v4/users/me/dataTypes/exercise/dataPoints:reconcile` filtered by `exercise.interval.civil_start_time` (`YYYY-MM-DDTHH:MM:SS`, `pageSize=25`), per [Filter data](https://developers.google.com/health/filters) and [Workouts guide](https://developers.google.com/health/data-types/workouts).
+- **Sleep**: Uses `GET /v4/users/me/dataTypes/sleep/dataPoints:reconcile` filtered strictly by `sleep.interval.end_time` (`pageSize=25`), per [Sleep guide](https://developers.google.com/health/data-types/sleep) (filtering sleep by `start_time` returns HTTP 400).
+- **Data source families**: Defaults to `users/me/dataSourceFamilies/all-sources` (merges wearables, phone, manual logs, and synced Health Connect records). You can narrow this to `users/me/dataSourceFamilies/google-wearables` or `users/me/dataSourceFamilies/google-sources` in `config.json` (see [Reconcile reference](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/reconcile)).
+- **Rate limits & retries**: Uses exponential backoff with jitter on `429`, `503`, and `504` responses per [Rate limits](https://developers.google.com/health/rate-limits).
+
