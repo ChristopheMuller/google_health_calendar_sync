@@ -42,9 +42,7 @@
     "backend": "google_calendar_api",
     "activities": "Activities",
     "sleep": "Sleep",
-    "activity_overrides": {
-      "running": "Running"
-    },
+    "activity_overrides": {},
     "auto_create_missing": true,
     "activity_calendar_color": "10",
     "sleep_calendar_color": "17"
