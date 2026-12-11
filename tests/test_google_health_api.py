@@ -213,6 +213,63 @@ class TestGoogleHealthApiSource(unittest.TestCase):
         )
         self.assertIn("dataSourceFamily=users%2Fme%2FdataSourceFamilies%2Fgoogle-wearables", seen_urls[-1])
 
+    def test_exercise_civil_window_handles_travel_east_and_west(self) -> None:
+        captured_filters: list[str] = []
+
+        def transport(
+            method: str,
+            url: str,
+            headers: dict[str, str],
+            body: Optional[bytes],
+            timeout: float,
+        ) -> HttpResponse:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            captured_filters.append(qs["filter"][0])
+            payload = {
+                "dataPoints": [
+                    {
+                        "dataPointName": "users/me/dataTypes/exercise/dataPoints/tokyo_run",
+                        "exercise": {
+                            "interval": {
+                                "startTime": "2026-12-11T09:00:00Z",
+                                "startUtcOffset": "32400s",
+                                "endTime": "2026-12-11T09:40:00Z",
+                                "endUtcOffset": "32400s",
+                            },
+                            "exerciseType": "RUNNING",
+                        },
+                    },
+                    {
+                        "dataPointName": "users/me/dataTypes/exercise/dataPoints/too_old",
+                        "exercise": {
+                            "interval": {
+                                "startTime": "2026-12-10T01:00:00Z",
+                                "startUtcOffset": "0s",
+                                "endTime": "2026-12-10T01:30:00Z",
+                                "endUtcOffset": "0s",
+                            },
+                            "exerciseType": "WALKING",
+                        },
+                    },
+                ]
+            }
+            return HttpResponse(200, {}, json.dumps(payload).encode("utf-8"))
+
+        source = GoogleHealthApiSource(
+            token_provider=StaticTokenProvider("tok"),
+            config=GoogleHealthApiConfig(),
+            default_timezone="Europe/London",
+            http_client=HttpClient(transport=transport, max_retries=0),
+        )
+        since = datetime(2026, 12, 11, 0, 0, tzinfo=timezone.utc)
+        until = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+        acts = source.fetch_activities(since, until)
+
+        self.assertIn("2026-12-12T00:00:00", captured_filters[0])
+        self.assertIn("2026-12-10T12:00:00", captured_filters[0])
+        self.assertEqual(len(acts), 1)
+        self.assertEqual(acts[0].start.isoformat(), "2026-12-11T18:00:00+09:00")
+
     def test_reconcile_404_falls_back_to_list_endpoint(self) -> None:
         seen_paths: list[str] = []
 

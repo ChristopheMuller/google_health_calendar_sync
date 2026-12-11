@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from health_cal_sync.auth import TokenProvider
@@ -16,6 +16,7 @@ from health_cal_sync.sources.base import (
     parse_rfc3339,
     safe_float,
     safe_int,
+    within_window,
 )
 
 
@@ -70,8 +71,8 @@ class GoogleHealthApiSource:
             raise
 
     def fetch_activities(self, since: datetime, until: datetime) -> list[ActivityRecord]:
-        since_civil = format_civil_datetime(since, self._default_tz)
-        until_civil = format_civil_datetime(until, self._default_tz)
+        since_civil = format_civil_datetime(since - timedelta(hours=12), self._default_tz)
+        until_civil = format_civil_datetime(until + timedelta(hours=14), self._default_tz)
         filter_expr = (
             f'exercise.interval.civil_start_time >= "{since_civil}" '
             f'AND exercise.interval.civil_start_time < "{until_civil}"'
@@ -80,7 +81,7 @@ class GoogleHealthApiSource:
         records: list[ActivityRecord] = []
         for point in raw_points:
             parsed = self._parse_exercise_point(point)
-            if parsed is not None:
+            if parsed is not None and within_window(parsed.start, parsed.end, since, until):
                 records.append(parsed)
         return records
 
