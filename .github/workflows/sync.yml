@@ -17,6 +17,7 @@ on:
 
 jobs:
   sync:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULED_SYNC == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

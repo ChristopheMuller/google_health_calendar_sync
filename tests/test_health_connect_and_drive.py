@@ -104,7 +104,7 @@ def create_sample_health_connect_zip(target_zip: Path) -> Path:
         )
         conn.execute(
             "INSERT INTO exercise_session_record_table VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (10, b"\x01\x02\x03\x04", run_start, run_end, 0, 0, 33, "Port Meadow Run", "Felt great", 1),
+            (10, b"\x01\x02\x03\x04", run_start, run_end, 0, 0, 33, "Morning Run", "Felt great", 1),
         )
         conn.execute(
             "INSERT INTO distance_record_table VALUES (1, ?, ?, 8120.5, 1)",
@@ -164,7 +164,7 @@ class TestHealthConnectDbAndDrive(unittest.TestCase):
             self.assertEqual(len(activities), 1)
             run = activities[0]
             self.assertEqual(run.activity_type, "running")
-            self.assertEqual(run.display_name, "Port Meadow Run")
+            self.assertEqual(run.display_name, "Morning Run")
             self.assertAlmostEqual(run.distance_meters or 0.0, 8120.5)
             self.assertAlmostEqual(run.calories_kcal or 0.0, 485.0)
             self.assertEqual(run.steps, 7420)

@@ -24,12 +24,18 @@ Works with both `google_health_api` and `google_drive_hc`.
      - `GOOGLE_CLIENT_SECRET` (from `secrets/client_secret.json`)
      - `GOOGLE_TOKEN_JSON` (output of `auth export-secret --target calendar`)
      - `GOOGLE_HEALTH_TOKEN_JSON` (output of `auth export-secret --target health`, required for `google_health_api`)
-   - Optionally add **Repository variables**:
+   - Add **Repository variables**:
+     - `ENABLE_SCHEDULED_SYNC`: `true` *(required to activate the 3-hour cron; keeps forks and public repos from failing without secrets)*
      - `HEALTH_CAL_PROVIDER`: `google_health_api` or `google_drive_hc`
      - `HEALTH_CAL_TIMEZONE`: e.g. `Europe/London`
      - `HEALTH_CAL_ACTIVITIES_CALENDAR`: calendar name or exact ID (e.g. `Activities`)
      - `HEALTH_CAL_SLEEP_CALENDAR`: calendar name or exact ID (e.g. `Sleep`)
+     - `HEALTH_CAL_ACTIVITY_OVERRIDES`: optional JSON map, e.g. `{"running":"Running"}`
 5. Trigger **Actions -> Sync Health Data to Google Calendar -> Run workflow** with `dry_run = true` first to verify, then let the built-in `15 */3 * * *` cron run automatically.
+
+### Keeping Code Public + Logs Private (Two-Repo Pattern)
+
+Never run scheduled syncs with personal tokens inside a **public** repository (GitHub Actions logs on public repos are publicly readable). Instead, keep this code repository public (leave `ENABLE_SCHEDULED_SYNC` unset and store no secrets in it), and create a tiny **private** runner repository containing only `.github/workflows/sync.yml` checking out this public repo (`repository: <owner>/health_calendar_automatization`) with your 4 secrets.
 
 ---
 
