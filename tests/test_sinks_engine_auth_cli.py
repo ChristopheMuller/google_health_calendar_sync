@@ -383,6 +383,13 @@ class TestEngineSinksAuthCli(unittest.TestCase):
             http_client=HttpClient(transport=expired_transport, max_retries=0),
             client_credentials=ClientCredentials("cid", "csec"),
         )
+        auth_url = oauth.build_authorization_url(
+            redirect_uri="http://127.0.0.1:9999/callback",
+            state="st1",
+            code_challenge=challenge,
+            scopes=["https://www.googleapis.com/auth/googlehealth.sleep.readonly"],
+        )
+        self.assertNotIn("include_granted_scopes", auth_url)
         with self.assertRaises(AuthError) as ctx:
             oauth.refresh_access_token("bad_refresh_token")
         self.assertIn("7 days", str(ctx.exception))

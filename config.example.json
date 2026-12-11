@@ -30,6 +30,7 @@
   "auth": {
     "client_secrets_path": "secrets/client_secret.json",
     "token_path": "secrets/token.json",
+    "health_token_path": "secrets/health_token.json",
     "scopes": [
       "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
       "https://www.googleapis.com/auth/googlehealth.sleep.readonly",

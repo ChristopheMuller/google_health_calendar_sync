@@ -29,18 +29,19 @@ Do **not** reuse a production GCP project that powers other apps; enabling the G
 
 ---
 
-## 2. Configure the OAuth Consent Screen (Avoiding the 7-Day Token Expiry)
+## 2. Configure the OAuth Consent Screen (Audience = External)
 
-1. Go to **APIs & Services -> OAuth consent screen** (or **Google Auth Platform -> Audience**).
-2. Choose **Personal** user type if offered (restricts access strictly to your own account without testing expiry).
-3. If only **External** is available:
-   - Fill in App name (`health-cal-sync`), Support email, and Developer contact email.
-   - Add scopes (see [Google Health API Scopes](https://developers.google.com/health/scopes)):
-     - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
-     - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
-     - `https://www.googleapis.com/auth/calendar`
-   - Add your personal `@gmail.com` address under **Test users** (consumer health data requires a personal Google Account, not a Workspace account).
-   - **Important (7-day refresh token expiration):** In Google Cloud *Testing* mode, OAuth refresh tokens expire after **7 days**. For unattended long-term personal automation, click **Publish App** to move the consent screen to **In production** (for personal single-user use, you do not need to submit for Google verification; you simply click through the *Advanced -> Continue* unverified-app prompt once when authorizing your own account). If you switch to production after already logging in, run `auth login` again to mint a non-expiring refresh token.
+1. Go to **Google Auth Platform -> Overview / Audience** (or **APIs & Services -> OAuth consent screen**).
+2. Under **Audience**, select **External** (do **not** choose *Internal*—*Internal* is only for Google Workspace organizations and cannot authorize personal `@gmail.com` accounts).
+3. Fill in App name (`health-cal-sync`), Support email, and Developer contact email.
+4. Go to **Google Auth Platform -> Data Access** (`https://console.developers.google.com/auth/scopes`), click **Add or remove scopes**, add:
+   - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
+   - `https://www.googleapis.com/auth/calendar`
+   then click **Update** -> **Save**.
+5. Go to **Google Auth Platform -> Audience** (`https://console.developers.google.com/auth/audience`):
+   - Under **Test users**, click **+ Add users**, add your personal `@gmail.com` address, and click **Save**.
+   - **Avoiding the 7-day refresh token expiration:** While Publishing status is *Testing*, refresh tokens expire every **7 days**. Once your first test sync works, click **Publish app** on the **Audience** page to move it to **In production**. For personal single-user use (under the 100-user unverified cap), you do **not** need to submit for Google OAuth verification—you simply click *Advanced -> Continue* on the unverified-app screen once when authorizing your own account. If you switch to production after already logging in, run `auth login` once more to mint a non-expiring refresh token.
 
 ---
 
@@ -70,7 +71,12 @@ PYTHONPATH=src python3 -m health_cal_sync init-config \
 PYTHONPATH=src python3 -m health_cal_sync auth login --minimal-scopes
 ```
 
-A browser window opens on `http://127.0.0.1:<port>/callback` using PKCE (`S256`). Once approved, `secrets/token.json` is saved with `0600` permissions and `GET https://health.googleapis.com/v4/users/me/identity` is called to confirm your Google Health profile is linked.
+A browser window opens twice (using the same `secrets/client_secret.json`) because Google Health API enforces strict OAuth scope isolation (`DISALLOWED_OAUTH_SCOPES` if a token mixes `googlehealth.*` scopes with Calendar/Drive):
+
+1. First prompt: authorizes **Google Health** only -> saved to `secrets/health_token.json` and verified via `GET https://health.googleapis.com/v4/users/me/identity`.
+2. Second prompt: authorizes **Google Calendar** -> saved to `secrets/token.json`.
+
+You can also authorize either token individually with `--target health` or `--target calendar`.
 
 ---
 

@@ -122,12 +122,16 @@ class GoogleOAuthManager:
         scopes: Optional[Sequence[str]] = None,
         http_client: Optional[HttpClient] = None,
         client_credentials: Optional[ClientCredentials] = None,
+        token_env_var: str = "GOOGLE_TOKEN_JSON",
+        refresh_env_var: str = "GOOGLE_REFRESH_TOKEN",
     ) -> None:
         self._client_secrets_path = Path(client_secrets_path) if client_secrets_path else None
         self._token_path = Path(token_path) if token_path else None
         self._scopes = tuple(scopes or ())
         self._http = http_client or HttpClient()
         self._client_credentials = client_credentials
+        self._token_env_var = token_env_var
+        self._refresh_env_var = refresh_env_var
         self._cached_token: Optional[OAuthToken] = None
 
     def _get_credentials(self) -> ClientCredentials:
@@ -139,12 +143,12 @@ class GoogleOAuthManager:
         if self._cached_token is not None:
             return self._cached_token
 
-        env_token_json = os.environ.get("GOOGLE_TOKEN_JSON")
+        env_token_json = os.environ.get(self._token_env_var)
         if env_token_json:
             self._cached_token = OAuthToken.from_dict(json.loads(env_token_json))
             return self._cached_token
 
-        env_refresh = os.environ.get("GOOGLE_REFRESH_TOKEN")
+        env_refresh = os.environ.get(self._refresh_env_var)
         if env_refresh:
             self._cached_token = OAuthToken(
                 access_token="",
@@ -164,7 +168,9 @@ class GoogleOAuthManager:
         self._cached_token = token
         if self._token_path is None:
             return
-        if (os.environ.get("GOOGLE_TOKEN_JSON") or os.environ.get("GOOGLE_REFRESH_TOKEN")) and not self._token_path.exists():
+        if (
+            os.environ.get(self._token_env_var) or os.environ.get(self._refresh_env_var)
+        ) and not self._token_path.exists():
             return
         self._token_path.parent.mkdir(parents=True, exist_ok=True)
         self._token_path.write_text(json.dumps(token.to_dict(), indent=2) + "\n", encoding="utf-8")
@@ -238,7 +244,6 @@ class GoogleOAuthManager:
             "scope": " ".join(scope_list),
             "access_type": "offline",
             "prompt": "consent",
-            "include_granted_scopes": "true",
             "state": state,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",

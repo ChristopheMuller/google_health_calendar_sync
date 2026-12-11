@@ -24,7 +24,7 @@ Android 14+ includes a native **Scheduled Export** inside Health Connect that au
 2. Enable:
    - **Google Drive API** (`drive.googleapis.com`)
    - **Google Calendar API** (`calendar-json.googleapis.com`)
-3. Configure OAuth consent screen (**Personal** or **In production** to avoid 7-day test token expiry) with scopes:
+3. Configure OAuth consent screen (**Audience: External**, add your `@gmail.com` as a Test user, and click **Publish app** to move to **In production** once working so refresh tokens don't expire every 7 days) with scopes:
    - `https://www.googleapis.com/auth/drive.readonly`
    - `https://www.googleapis.com/auth/calendar`
 4. Create a **Desktop app** OAuth client ID and save it to `secrets/client_secret.json`.

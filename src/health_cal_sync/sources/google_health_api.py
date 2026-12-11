@@ -44,6 +44,18 @@ class GoogleHealthApiSource:
             )
             return dict(payload) if isinstance(payload, dict) else {}
         except ApiError as exc:
+            if "DISALLOWED_OAUTH_SCOPES" in exc.body_text or "disallowed OAuth scope" in str(exc):
+                raise ApiError(
+                    status_code=exc.status_code,
+                    message=(
+                        "Google Health API rejected the OAuth token because it contains non-health "
+                        "scopes (e.g. Calendar or Drive). Run "
+                        "'PYTHONPATH=src python3 -m health_cal_sync auth login --target health' "
+                        "to mint an isolated Google Health token."
+                    ),
+                    url=exc.url,
+                    body_text=exc.body_text,
+                ) from exc
             if "ACCOUNT_NOT_LINKED" in exc.body_text or "ACCOUNT_NOT_LINKED" in str(exc):
                 raise ApiError(
                     status_code=exc.status_code,

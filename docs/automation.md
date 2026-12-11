@@ -12,16 +12,18 @@ Works with both `google_health_api` and `google_drive_hc`.
    ```bash
    PYTHONPATH=src python3 -m health_cal_sync auth login --minimal-scopes
    ```
-2. Export your token JSON:
+2. Export your token JSONs:
    ```bash
-   PYTHONPATH=src python3 -m health_cal_sync auth export-secret
+   PYTHONPATH=src python3 -m health_cal_sync auth export-secret --target calendar
+   PYTHONPATH=src python3 -m health_cal_sync auth export-secret --target health
    ```
 3. Push this repository to a **private** GitHub repository.
 4. In GitHub **Settings -> Secrets and variables -> Actions**:
    - Add **Repository secrets**:
      - `GOOGLE_CLIENT_ID` (from `secrets/client_secret.json`)
      - `GOOGLE_CLIENT_SECRET` (from `secrets/client_secret.json`)
-     - `GOOGLE_TOKEN_JSON` (exact output of `auth export-secret`)
+     - `GOOGLE_TOKEN_JSON` (output of `auth export-secret --target calendar`)
+     - `GOOGLE_HEALTH_TOKEN_JSON` (output of `auth export-secret --target health`, required for `google_health_api`)
    - Optionally add **Repository variables**:
      - `HEALTH_CAL_PROVIDER`: `google_health_api` or `google_drive_hc`
      - `HEALTH_CAL_TIMEZONE`: e.g. `Europe/London`

@@ -77,6 +77,7 @@ class SourceConfig:
 class AuthConfig:
     client_secrets_path: str = "secrets/client_secret.json"
     token_path: str = "secrets/token.json"
+    health_token_path: str = "secrets/health_token.json"
     scopes: list[str] = field(default_factory=lambda: list(DEFAULT_SCOPES))
 
 
@@ -152,6 +153,7 @@ class AppConfig:
             "auth": {
                 "client_secrets_path": self.auth.client_secrets_path,
                 "token_path": self.auth.token_path,
+                "health_token_path": self.auth.health_token_path,
                 "scopes": list(self.auth.scopes),
             },
             "calendars": {
@@ -182,6 +184,16 @@ class AppConfig:
                 "sleep_color_id": self.sync.sleep_color_id,
             },
         }
+
+
+def is_health_scope(scope: str) -> bool:
+    return scope.startswith("https://www.googleapis.com/auth/googlehealth.")
+
+
+def split_scopes(scopes: list[str]) -> tuple[list[str], list[str]]:
+    health_scopes = [s for s in scopes if is_health_scope(s)]
+    workspace_scopes = [s for s in scopes if not is_health_scope(s)]
+    return health_scopes, workspace_scopes
 
 
 def scopes_for_provider(provider: str, calendar_backend: str) -> list[str]:
@@ -273,6 +285,7 @@ def _parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     auth = AuthConfig(
         client_secrets_path=str(auth_raw.get("client_secrets_path", "secrets/client_secret.json")),
         token_path=str(auth_raw.get("token_path", "secrets/token.json")),
+        health_token_path=str(auth_raw.get("health_token_path", "secrets/health_token.json")),
         scopes=list(auth_raw.get("scopes", DEFAULT_SCOPES)),
     )
 
@@ -328,6 +341,8 @@ def _apply_env_overrides(cfg: AppConfig) -> None:
         cfg.auth.client_secrets_path = os.environ["HEALTH_CAL_CLIENT_SECRETS"]
     if os.environ.get("HEALTH_CAL_TOKEN_PATH"):
         cfg.auth.token_path = os.environ["HEALTH_CAL_TOKEN_PATH"]
+    if os.environ.get("HEALTH_CAL_HEALTH_TOKEN_PATH"):
+        cfg.auth.health_token_path = os.environ["HEALTH_CAL_HEALTH_TOKEN_PATH"]
     if os.environ.get("HEALTH_CAL_STATE_DB"):
         cfg.sync.state_db_path = os.environ["HEALTH_CAL_STATE_DB"]
     if os.environ.get("HEALTH_CAL_ACTIVITIES_CALENDAR"):

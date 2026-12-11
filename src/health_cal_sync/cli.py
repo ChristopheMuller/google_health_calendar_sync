@@ -12,8 +12,10 @@ from health_cal_sync import __version__
 from health_cal_sync.auth import AuthError, GoogleOAuthManager, load_client_credentials
 from health_cal_sync.config import (
     AppConfig,
+    is_health_scope,
     load_config,
     scopes_for_provider,
+    split_scopes,
     write_default_config,
 )
 from health_cal_sync.engine import SyncEngine
@@ -62,8 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_login.add_argument("--no-browser", action="store_true", help="Print auth URL without opening a browser")
     p_login.add_argument("--port", type=int, default=0, help="Local callback port (default: ephemeral)")
     p_login.add_argument("--minimal-scopes", action="store_true", help="Request only scopes needed by configured provider and backend")
+    p_login.add_argument("--target", choices=["all", "health", "calendar"], default="all", help="Which isolated OAuth token to authorize")
     auth_sub.add_parser("status", help="Inspect stored OAuth token status")
-    auth_sub.add_parser("export-secret", help="Print token JSON suitable for GOOGLE_TOKEN_JSON CI secret")
+    p_export = auth_sub.add_parser("export-secret", help="Print token JSON suitable for CI secrets")
+    p_export.add_argument("--target", choices=["calendar", "health"], default="calendar", help="Which token to export")
 
     p_init_cfg = sub.add_parser("init-config", help="Write a starter config.json")
     p_init_cfg.add_argument("--output", default="config.json", help="Destination config path")
@@ -103,25 +107,48 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _build_oauth(cfg: AppConfig) -> GoogleOAuthManager:
+def _build_workspace_oauth(cfg: AppConfig) -> GoogleOAuthManager:
+    _, workspace_scopes = split_scopes(cfg.auth.scopes)
     return GoogleOAuthManager(
         client_secrets_path=Path(cfg.auth.client_secrets_path),
         token_path=Path(cfg.auth.token_path),
-        scopes=cfg.auth.scopes,
+        scopes=workspace_scopes,
+        token_env_var="GOOGLE_TOKEN_JSON",
+        refresh_env_var="GOOGLE_REFRESH_TOKEN",
     )
 
 
-def _build_sink(cfg: AppConfig, oauth: GoogleOAuthManager) -> CalendarSink:
+def _build_health_oauth(cfg: AppConfig) -> GoogleOAuthManager:
+    health_scopes, _ = split_scopes(cfg.auth.scopes)
+    if not health_scopes:
+        health_scopes = [
+            "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+            "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+        ]
+    return GoogleOAuthManager(
+        client_secrets_path=Path(cfg.auth.client_secrets_path),
+        token_path=Path(cfg.auth.health_token_path),
+        scopes=health_scopes,
+        token_env_var="GOOGLE_HEALTH_TOKEN_JSON",
+        refresh_env_var="GOOGLE_HEALTH_REFRESH_TOKEN",
+    )
+
+
+def _build_sink(cfg: AppConfig, workspace_oauth: GoogleOAuthManager) -> CalendarSink:
     if cfg.calendars.backend == "gcalendar_cli":
         return GCalendarCliSink()
-    return GoogleCalendarApiSink(token_provider=oauth)
+    return GoogleCalendarApiSink(token_provider=workspace_oauth)
 
 
-def _build_source(cfg: AppConfig, oauth: GoogleOAuthManager) -> HealthSource:
+def _build_source(
+    cfg: AppConfig,
+    health_oauth: GoogleOAuthManager,
+    workspace_oauth: GoogleOAuthManager,
+) -> HealthSource:
     provider = cfg.source.provider
     if provider == "google_health_api":
         return GoogleHealthApiSource(
-            token_provider=oauth,
+            token_provider=health_oauth,
             config=cfg.source.google_health_api,
             default_timezone=cfg.timezone,
         )
@@ -132,7 +159,7 @@ def _build_source(cfg: AppConfig, oauth: GoogleOAuthManager) -> HealthSource:
         )
     if provider == "google_drive_hc":
         return GoogleDriveHealthConnectSource(
-            token_provider=oauth,
+            token_provider=workspace_oauth,
             config=cfg.source.google_drive_hc,
             default_timezone=cfg.timezone,
             enrich_metrics=cfg.source.health_connect_db.enrich_metrics,
@@ -188,9 +215,10 @@ def _cmd_sync(cfg: AppConfig, args: argparse.Namespace) -> int:
     include_sleep = not args.activities_only
     since, until = _parse_window(cfg, args.days, args.since, args.until)
 
-    oauth = _build_oauth(cfg)
-    source = _build_source(cfg, oauth)
-    sink = _build_sink(cfg, oauth)
+    health_oauth = _build_health_oauth(cfg)
+    workspace_oauth = _build_workspace_oauth(cfg)
+    source = _build_source(cfg, health_oauth, workspace_oauth)
+    sink = _build_sink(cfg, workspace_oauth)
 
     with StateStore(cfg.sync.state_db_path) as state:
         engine = SyncEngine(cfg, sink, state)
@@ -233,26 +261,37 @@ def _cmd_sync(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_auth(cfg: AppConfig, args: argparse.Namespace) -> int:
-    oauth = _build_oauth(cfg)
+    health_oauth = _build_health_oauth(cfg)
+    workspace_oauth = _build_workspace_oauth(cfg)
+
     if args.auth_command == "login":
-        scopes = (
+        all_scopes = (
             scopes_for_provider(cfg.source.provider, cfg.calendars.backend)
             if args.minimal_scopes
             else cfg.auth.scopes
         )
-        token = oauth.run_interactive_login(
-            scopes=scopes,
-            port=args.port,
-            open_browser=not args.no_browser,
-        )
-        print(f"Saved OAuth token to {cfg.auth.token_path}")
-        print(f"Refresh token present: {bool(token.refresh_token)}")
-        if token.scope:
-            print(f"Granted scopes: {token.scope}")
-        if cfg.source.provider == "google_health_api":
+        health_scopes, workspace_scopes = split_scopes(all_scopes)
+        do_health = args.target == "health" or (args.target == "all" and bool(health_scopes))
+        do_calendar = args.target == "calendar" or (args.target == "all" and bool(workspace_scopes))
+
+        if do_health:
+            effective_health = health_scopes or [
+                "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+                "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+            ]
+            print("Step: Authorizing Google Health API (isolated health-only token)...")
+            token = health_oauth.run_interactive_login(
+                scopes=effective_health,
+                port=args.port,
+                open_browser=not args.no_browser,
+            )
+            print(f"Saved Google Health OAuth token to {cfg.auth.health_token_path}")
+            print(f"Refresh token present: {bool(token.refresh_token)}")
+            if token.scope:
+                print(f"Granted scopes: {token.scope}")
             try:
                 gha = GoogleHealthApiSource(
-                    token_provider=oauth,
+                    token_provider=health_oauth,
                     config=cfg.source.google_health_api,
                     default_timezone=cfg.timezone,
                 )
@@ -261,25 +300,51 @@ def _cmd_auth(cfg: AppConfig, args: argparse.Namespace) -> int:
                 print(f"Google Health profile verified: {health_uid}")
             except Exception as exc:
                 print(f"Warning: could not verify Google Health profile yet ({exc})", file=sys.stderr)
+
+        if do_calendar:
+            effective_ws = workspace_scopes or ["https://www.googleapis.com/auth/calendar"]
+            print("Step: Authorizing Google Calendar / Workspace API...")
+            token = workspace_oauth.run_interactive_login(
+                scopes=effective_ws,
+                port=args.port,
+                open_browser=not args.no_browser,
+            )
+            print(f"Saved Calendar/Workspace OAuth token to {cfg.auth.token_path}")
+            print(f"Refresh token present: {bool(token.refresh_token)}")
+            if token.scope:
+                print(f"Granted scopes: {token.scope}")
+
         return 0
 
     if args.auth_command == "status":
-        token = oauth.load_token()
-        if token is None:
+        h_token = health_oauth.load_token()
+        w_token = workspace_oauth.load_token()
+        if h_token is None and w_token is None:
             print("Not authenticated. Run 'health-cal-sync auth login'.")
             return 1
-        expires = datetime.fromtimestamp(token.expires_at, tz=timezone.utc).isoformat()
-        print(f"Token file: {cfg.auth.token_path}")
-        print(f"Has refresh token: {bool(token.refresh_token)}")
-        print(f"Access token expired: {token.is_expired()}")
-        print(f"Access token expires at: {expires}")
-        print(f"Scopes: {token.scope or '(unspecified)'}")
+        for label, path_str, tok in (
+            ("Google Health token", cfg.auth.health_token_path, h_token),
+            ("Calendar/Workspace token", cfg.auth.token_path, w_token),
+        ):
+            print(f"{label} ({path_str}):")
+            if tok is None:
+                print("  Not signed in")
+                continue
+            expires = datetime.fromtimestamp(tok.expires_at, tz=timezone.utc).isoformat()
+            print(f"  Has refresh token: {bool(tok.refresh_token)}")
+            print(f"  Access token expired: {tok.is_expired()}")
+            print(f"  Access token expires at: {expires}")
+            print(f"  Scopes: {tok.scope or '(unspecified)'}")
         return 0
 
     if args.auth_command == "export-secret":
-        token = oauth.load_token()
+        mgr = health_oauth if args.target == "health" else workspace_oauth
+        token = mgr.load_token()
         if token is None:
-            print("No token stored. Run 'health-cal-sync auth login' first.", file=sys.stderr)
+            print(
+                f"No {args.target} token stored. Run 'health-cal-sync auth login --target {args.target}' first.",
+                file=sys.stderr,
+            )
             return 1
         print(json.dumps(token.to_dict(), separators=(",", ":")))
         return 0
@@ -306,8 +371,8 @@ def _cmd_init_config(args: argparse.Namespace) -> int:
 def _cmd_calendars(cfg: AppConfig, args: argparse.Namespace) -> int:
     if args.calendar_backend:
         cfg.calendars.backend = args.calendar_backend
-    oauth = _build_oauth(cfg)
-    sink = _build_sink(cfg, oauth)
+    workspace_oauth = _build_workspace_oauth(cfg)
+    sink = _build_sink(cfg, workspace_oauth)
     calendars = sink.list_calendars()
     if args.as_json:
         print(
@@ -335,8 +400,8 @@ def _cmd_calendars(cfg: AppConfig, args: argparse.Namespace) -> int:
 def _cmd_init_calendars(cfg: AppConfig, args: argparse.Namespace) -> int:
     if args.calendar_backend:
         cfg.calendars.backend = args.calendar_backend
-    oauth = _build_oauth(cfg)
-    sink = _build_sink(cfg, oauth)
+    workspace_oauth = _build_workspace_oauth(cfg)
+    sink = _build_sink(cfg, workspace_oauth)
     router = CalendarRouter(cfg.calendars, cfg.timezone, sink)
     ensured = router.ensure_configured_calendars()
     if args.as_json:
@@ -409,40 +474,81 @@ def _cmd_doctor(cfg: AppConfig, args: argparse.Namespace) -> int:
         }
     )
 
-    oauth = _build_oauth(cfg)
-    needs_oauth = cfg.source.provider in {"google_health_api", "google_drive_hc"} or cfg.calendars.backend == "google_calendar_api"
-    if needs_oauth:
+    health_oauth = _build_health_oauth(cfg)
+    workspace_oauth = _build_workspace_oauth(cfg)
+    needs_health_oauth = cfg.source.provider == "google_health_api"
+    needs_workspace_oauth = cfg.source.provider == "google_drive_hc" or cfg.calendars.backend == "google_calendar_api"
+    if needs_health_oauth or needs_workspace_oauth:
         try:
             creds = load_client_credentials(Path(cfg.auth.client_secrets_path))
             checks.append({"check": "oauth_client_secrets", "ok": True, "detail": f"client_id={creds.client_id[:16]}..."})
         except AuthError as exc:
             checks.append({"check": "oauth_client_secrets", "ok": False, "detail": str(exc)})
 
-        token = oauth.load_token()
-        if token is None:
-            checks.append({"check": "oauth_token", "ok": False, "detail": "Not signed in (run 'health-cal-sync auth login')"})
+    if needs_health_oauth:
+        h_token = health_oauth.load_token()
+        if h_token is None:
+            checks.append(
+                {
+                    "check": "health_oauth_token",
+                    "ok": False,
+                    "detail": "Not signed in (run 'health-cal-sync auth login --target health')",
+                }
+            )
+        else:
+            granted = h_token.scope.split() if h_token.scope else []
+            non_health = [s for s in granted if not is_health_scope(s)]
+            if non_health:
+                checks.append(
+                    {
+                        "check": "health_oauth_token",
+                        "ok": False,
+                        "detail": (
+                            f"Token contains non-health scopes ({', '.join(non_health)}); "
+                            "re-run 'health-cal-sync auth login --target health'"
+                        ),
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "check": "health_oauth_token",
+                        "ok": bool(h_token.refresh_token or not h_token.is_expired()),
+                        "detail": f"refresh_token={bool(h_token.refresh_token)}, expired={h_token.is_expired()}",
+                    }
+                )
+            try:
+                gha = GoogleHealthApiSource(
+                    token_provider=health_oauth,
+                    config=cfg.source.google_health_api,
+                    default_timezone=cfg.timezone,
+                )
+                ident = gha.get_identity()
+                health_uid = ident.get("healthUserId") or ident.get("name") or "linked"
+                checks.append({"check": "google_health_identity", "ok": True, "detail": f"Linked ({health_uid})"})
+            except Exception as exc:
+                checks.append({"check": "google_health_identity", "ok": False, "detail": str(exc)})
+
+    if needs_workspace_oauth:
+        w_token = workspace_oauth.load_token()
+        if w_token is None:
+            checks.append(
+                {
+                    "check": "calendar_oauth_token",
+                    "ok": False,
+                    "detail": "Not signed in (run 'health-cal-sync auth login --target calendar')",
+                }
+            )
         else:
             checks.append(
                 {
-                    "check": "oauth_token",
-                    "ok": bool(token.refresh_token or not token.is_expired()),
-                    "detail": f"refresh_token={bool(token.refresh_token)}, expired={token.is_expired()}",
+                    "check": "calendar_oauth_token",
+                    "ok": bool(w_token.refresh_token or not w_token.is_expired()),
+                    "detail": f"refresh_token={bool(w_token.refresh_token)}, expired={w_token.is_expired()}",
                 }
             )
 
-    if cfg.source.provider == "google_health_api" and oauth.load_token() is not None:
-        try:
-            gha = GoogleHealthApiSource(
-                token_provider=oauth,
-                config=cfg.source.google_health_api,
-                default_timezone=cfg.timezone,
-            )
-            ident = gha.get_identity()
-            health_uid = ident.get("healthUserId") or ident.get("name") or "linked"
-            checks.append({"check": "google_health_identity", "ok": True, "detail": f"Linked ({health_uid})"})
-        except Exception as exc:
-            checks.append({"check": "google_health_identity", "ok": False, "detail": str(exc)})
-    elif cfg.source.provider == "health_connect_db":
+    if cfg.source.provider == "health_connect_db":
         exists = Path(cfg.source.health_connect_db.path).exists()
         checks.append(
             {
@@ -456,7 +562,7 @@ def _cmd_doctor(cfg: AppConfig, args: argparse.Namespace) -> int:
         checks.append({"check": "takeout_path", "ok": exists, "detail": cfg.source.takeout.path})
 
     try:
-        sink = _build_sink(cfg, oauth)
+        sink = _build_sink(cfg, workspace_oauth)
         calendars = sink.list_calendars()
         checks.append(
             {
@@ -485,8 +591,8 @@ def _cmd_serve(cfg: AppConfig, args: argparse.Namespace) -> int:
     port = args.port or cfg.source.webhook.port
     secret = os.environ.get(cfg.source.webhook.secret_env)
 
-    oauth = _build_oauth(cfg)
-    sink = _build_sink(cfg, oauth)
+    workspace_oauth = _build_workspace_oauth(cfg)
+    sink = _build_sink(cfg, workspace_oauth)
 
     with StateStore(cfg.sync.state_db_path) as state:
         engine = SyncEngine(cfg, sink, state)
