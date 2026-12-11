@@ -1,0 +1,67 @@
+# Automation Guide
+
+`health-cal-sync` is completely idempotent: Google Calendar stores `healthSyncKey` and `healthSyncHash` in each event's `extendedProperties.private`, so running it repeatedly—even on ephemeral cloud machines without `state.db`—will never create duplicates and will cleanly update changed sessions.
+
+---
+
+## Option 1: GitHub Actions (Recommended — Free Cloud Cron Every 3 Hours)
+
+Works with both `google_health_api` and `google_drive_hc`.
+
+1. Authorize locally once:
+   ```bash
+   PYTHONPATH=src python3 -m health_cal_sync auth login --minimal-scopes
+   ```
+2. Export your token JSON:
+   ```bash
+   PYTHONPATH=src python3 -m health_cal_sync auth export-secret
+   ```
+3. Push this repository to a **private** GitHub repository.
+4. In GitHub **Settings -> Secrets and variables -> Actions**:
+   - Add **Repository secrets**:
+     - `GOOGLE_CLIENT_ID` (from `secrets/client_secret.json`)
+     - `GOOGLE_CLIENT_SECRET` (from `secrets/client_secret.json`)
+     - `GOOGLE_TOKEN_JSON` (exact output of `auth export-secret`)
+   - Optionally add **Repository variables**:
+     - `HEALTH_CAL_PROVIDER`: `google_health_api` or `google_drive_hc`
+     - `HEALTH_CAL_TIMEZONE`: e.g. `Europe/London`
+     - `HEALTH_CAL_ACTIVITIES_CALENDAR`: calendar name or exact ID (e.g. `Activities`)
+     - `HEALTH_CAL_SLEEP_CALENDAR`: calendar name or exact ID (e.g. `Sleep`)
+5. Trigger **Actions -> Sync Health Data to Google Calendar -> Run workflow** with `dry_run = true` first to verify, then let the built-in `15 */3 * * *` cron run automatically.
+
+---
+
+## Option 2: macOS Background Sync (`launchd`)
+
+Runs automatically on your Mac every hour (`INTERVAL_SECONDS=3600`):
+
+```bash
+bash scripts/install_launchd.sh
+```
+
+Custom interval (e.g. every 30 minutes):
+
+```bash
+INTERVAL_SECONDS=1800 bash scripts/install_launchd.sh
+```
+
+Check logs:
+
+```bash
+tail -f logs/launchd.out.log logs/launchd.err.log
+```
+
+Uninstall:
+
+```bash
+launchctl bootout "gui/$(id -u)/com.healthcalsync.agent"
+rm -f "$HOME/Library/LaunchAgents/com.healthcalsync.agent.plist"
+```
+
+---
+
+## Option 3: Linux `cron`
+
+```cron
+15 * * * * /path/to/health_calendar_automatization/scripts/run_sync.sh >> /path/to/health_calendar_automatization/logs/cron.log 2>&1
+```

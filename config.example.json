@@ -1,0 +1,69 @@
+{
+  "timezone": "Europe/London",
+  "source": {
+    "provider": "google_health_api",
+    "google_health_api": {
+      "base_url": "https://health.googleapis.com/v4",
+      "use_reconcile": true,
+      "data_source_family": "users/me/dataSourceFamilies/all-sources",
+      "page_size": 25
+    },
+    "health_connect_db": {
+      "path": "exports/health_connect_export.zip",
+      "enrich_metrics": true
+    },
+    "google_drive_hc": {
+      "file_name": "health_connect_export.zip",
+      "folder_id": null,
+      "cache_dir": ".cache/drive_exports"
+    },
+    "takeout": {
+      "path": "takeout/",
+      "default_timezone": "Europe/London"
+    },
+    "webhook": {
+      "host": "127.0.0.1",
+      "port": 8787,
+      "secret_env": "HEALTH_CAL_WEBHOOK_SECRET"
+    }
+  },
+  "auth": {
+    "client_secrets_path": "secrets/client_secret.json",
+    "token_path": "secrets/token.json",
+    "scopes": [
+      "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+      "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+      "https://www.googleapis.com/auth/calendar",
+      "https://www.googleapis.com/auth/drive.readonly"
+    ]
+  },
+  "calendars": {
+    "backend": "google_calendar_api",
+    "activities": "Activities",
+    "sleep": "Sleep",
+    "activity_overrides": {
+      "running": "Running"
+    },
+    "auto_create_missing": true,
+    "activity_calendar_color": "10",
+    "sleep_calendar_color": "17"
+  },
+  "sync": {
+    "lookback_days": 14,
+    "min_activity_minutes": 5,
+    "min_sleep_minutes": 20,
+    "include_activities": [],
+    "exclude_activities": [],
+    "include_naps": true,
+    "skip_existing_overlaps": true,
+    "overlap_threshold": 0.75,
+    "dedup_tolerance_seconds": 120,
+    "state_db_path": "state.db",
+    "event_transparency": "transparent",
+    "disable_reminders": true,
+    "include_emoji": true,
+    "include_hypnogram": true,
+    "activity_color_id": null,
+    "sleep_color_id": null
+  }
+}

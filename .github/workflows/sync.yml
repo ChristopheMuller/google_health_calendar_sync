@@ -1,0 +1,44 @@
+name: Sync Health Data to Google Calendar
+
+on:
+  schedule:
+    - cron: "15 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Lookback window in days"
+        required: false
+        default: "14"
+      dry_run:
+        description: "Preview only without mutating Google Calendar"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run sync
+        env:
+          PYTHONPATH: src
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
+          HEALTH_CAL_PROVIDER: ${{ vars.HEALTH_CAL_PROVIDER || 'google_health_api' }}
+          HEALTH_CAL_TIMEZONE: ${{ vars.HEALTH_CAL_TIMEZONE || 'Europe/London' }}
+          HEALTH_CAL_ACTIVITIES_CALENDAR: ${{ vars.HEALTH_CAL_ACTIVITIES_CALENDAR || 'Activities' }}
+          HEALTH_CAL_SLEEP_CALENDAR: ${{ vars.HEALTH_CAL_SLEEP_CALENDAR || 'Sleep' }}
+          HEALTH_CAL_ACTIVITY_OVERRIDES: ${{ vars.HEALTH_CAL_ACTIVITY_OVERRIDES || '' }}
+          HEALTH_CAL_STATE_DB: /tmp/health_cal_state.db
+        run: |
+          DAYS="${{ github.event.inputs.days || '14' }}"
+          EXTRA=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            EXTRA="--dry-run"
+          fi
+          python -m health_cal_sync sync --days "$DAYS" $EXTRA
